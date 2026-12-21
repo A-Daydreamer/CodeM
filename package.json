@@ -1,0 +1,15 @@
+{
+  "name": "fresh-out-of-stock",
+  "version": "1.0.0",
+  "description": "生鲜缺货替换：按商品粒度的缺货策略（退款/替代品/等待联系）结算与履约服务",
+  "main": "src/api/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/api/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>生鲜结算页 · 缺货策略</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f5f6f7; color: #1f2329; }
+  .wrap { max-width: 720px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 20px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid #eef0f1; text-align: left; vertical-align: top; font-size: 14px; }
+  select, option { min-width: 160px; }
+  .price-diff { color: #d83931; font-weight: 600; }
+  .btn { background: #3370ff; color: #fff; border: 0; border-radius: 8px; padding: 10px 24px; font-size: 15px; cursor: pointer; }
+  .btn:disabled { background: #a9b6cf; cursor: not-allowed; }
+  dialog { border: 0; border-radius: 12px; padding: 20px; width: 320px; }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  .row-actions { display: flex; flex-direction: column; gap: 6px; }
+  .ok { color: #2e5d00; }
+  .err { color: #d83931; min-height: 20px; }
+  #submitBar { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+  .total { font-size: 16px; font-weight: 700; }
+  .policy-tag { font-size: 12px; color: #646a73; }
+  .status { font-size: 13px; padding: 2px 8px; border-radius: 999px; background: #eef4ff; color: #3370ff; }
+  .status.RESOLVED { background: #e8f3e8; color: #2e5d00; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>生鲜结算页（缺货时怎么办？）</h1>
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>商品</th><th>数量</th><th>单价</th><th>缺货时</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div class="card" id="submitBar">
+    <span class="total" id="total"></span>
+    <button class="btn" id="submitBtn" disabled>提交订单</button>
+  </div>
+  <div class="err" id="error"></div>
+
+  <div class="card" id="orderResult" style="display:none">
+    <h2 style="font-size:16px;margin-top:0">订单已创建：<span id="orderId"></span></h2>
+    <div id="orderItems"></div>
+    <p class="policy-tag">缺货履约（模拟拣货发现缺货，按你的选择执行）：</p>
+    <div id="fulfillActions"></div>
+    <div id="deliveryView"></div>
+  </div>
+</div>
+
+<dialog id="priceConfirm">
+  <h3 style="margin-top:0">替代品价格更高</h3>
+  <p id="priceConfirmText" style="color:#d83931;font-weight:600"></p>
+  <p style="color:#646a73;font-size:13px">确认后订单将按当前替代品价格替换；下单后价格波动不影响已确认金额。</p>
+  <div style="display:flex;gap:8px;justify-content:flex-end">
+    <button class="btn" style="background:#f2f3f5;color:#1f2329" id="priceCancel">再想想</button>
+    <button class="btn" id="priceAccept">确认加价更换</button>
+  </div>
+</dialog>
+
+<script>
+let products = [];
+const state = {}; // productId -> { policy, substitute, substitutePrice, priceConfirmed }
+
+async function load() {
+  const res = await fetch('/products');
+  const { products: list } = await res.json();
+  products = list;
+  render();
+}
+
+function policyLabel(p) {
+  return { REFUND: '退款', SUBSTITUTE: '接受指定替代品', WAIT_CONTACT: '等待联系' }[p];
+}
+
+function render() {
+  const tbody = document.getElementById('rows');
+  tbody.innerHTML = '';
+  products.filter(p => p.on_sale).forEach(p => {
+    const st = state[p.id] = state[p.id] || { policy: 'WAIT_CONTACT' };
+    const tr = document.createElement('tr');
+    const candidateOpts = p.substitute_candidates
+      .map(c => `<option value="${c.id}" data-price="${c.price}">${c.name}（¥${c.price.toFixed(2)}）</option>`)
+      .join('');
+    tr.innerHTML = `
+      <td><b>${p.name}</b><div class="policy-tag">${p.category}</div></td>
+      <td>1</td>
+      <td>¥${p.price.toFixed(2)}</td>
+      <td>
+        <div class="row-actions">
+          <select data-pid="${p.id}" class="policy-select">
+            <option value="REFUND" ${st.policy==='REFUND'?'selected':''}>退款</option>
+            <option value="WAIT_CONTACT" ${st.policy==='WAIT_CONTACT'?'selected':''}>等待联系</option>
+            <option value="SUBSTITUTE" ${st.policy==='SUBSTITUTE'?'selected':''}>接受指定替代品</option>
+          </select>
+          <select data-pid="${p.id}" class="substitute-select" style="display:${st.policy==='SUBSTITUTE'?'block':'none'};min-width:160px">
+            ${candidateOpts}
+          </select>
+        </div>
+      </td>`;
+    tbody.appendChild(tr);
+  });
+  updateTotal();
+}
+
+function updateTotal() {
+  const total = products.filter(p => p.on_sale).reduce((s, p) => s + p.price, 0);
+  document.getElementById('total').textContent = `合计：¥${total.toFixed(2)}`;
+  document.getElementById('submitBtn').disabled = false;
+}
+
+document.getElementById('rows').addEventListener('change', async (e) => {
+  const pid = e.target.dataset.pid;
+  if (!pid) return;
+  const st = state[pid];
+  if (e.target.classList.contains('policy-select')) {
+    st.policy = e.target.value;
+    st.priceConfirmed = false;
+    render();
+  }
+  if (e.target.classList.contains('substitute-select')) {
+    const opt = e.target.selectedOptions[0];
+    const subId = opt.value;
+    const subPrice = parseFloat(opt.dataset.price);
+    const origin = products.find(p => p.id === pid);
+    st.substitute = subId;
+    st.substitutePrice = subPrice;
+    if (subPrice > origin.price) {
+      // 价差确认弹窗：未确认不得提交（前端拦截）
+      const diff = (subPrice - origin.price).toFixed(2);
+      const dlg = document.getElementById('priceConfirm');
+      const subName = opt.textContent.split('（')[0];
+      document.getElementById('priceConfirmText').textContent =
+        `「${subName}」比「${origin.name}」贵 ¥${diff}，是否接受加价更换？`;
+      dlg.showModal();
+      const decided = await new Promise(res => {
+        document.getElementById('priceAccept').onclick = () => res(true);
+        document.getElementById('priceCancel').onclick = () => res(false);
+      });
+      dlg.close();
+      st.priceConfirmed = decided;
+      if (!decided) {
+        document.getElementById('error').textContent = '未确认价差，该商品将无法以替代品提交';
+      } else {
+        document.getElementById('error').textContent = '';
+      }
+    }
+  }
+});
+
+document.getElementById('submitBtn').addEventListener('click', async () => {
+  const items = products.filter(p => p.on_sale).map(p => {
+    const st = state[p.id];
+    const item = { product_id: p.id, quantity: 1, out_of_stock_policy: st.policy };
+    if (st.policy === 'SUBSTITUTE') {
+      item.substitute_product_id = st.substitute;
+      item.substitute_price = st.substitutePrice;
+      item.price_confirmed = st.priceConfirmed === true;
+    }
+    return item;
+  });
+  const res = await fetch('/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById('error').textContent = `下单被拦截：${data.error.message}`;
+    return;
+  }
+  document.getElementById('error').textContent = '';
+  renderOrder(data);
+});
+
+function renderOrder(order) {
+  document.getElementById('orderResult').style.display = 'block';
+  document.getElementById('orderId').textContent = order.order_id;
+  const box = document.getElementById('orderItems');
+  box.innerHTML = order.items.map(i => {
+    const sub = i.substitute_product_id
+      ? ` → 替代品 ${i.substitute_product_id} @¥${i.substitute_price}${i.price_confirmed ? '（已确认价差）' : ''}`
+      : '';
+    return `<p>· ${i.product_id} ×${i.quantity}：${policyLabel(i.out_of_stock_policy)}${sub}
+      <span class="status">${i.policy_resolved_status}</span></p>`;
+  }).join('');
+  const act = document.getElementById('fulfillActions');
+  act.innerHTML = '';
+  order.items.forEach(i => {
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.style.marginRight = '8px';
+    btn.textContent = `模拟 ${i.product_id} 缺货`;
+    btn.onclick = async () => {
+      const r = await fetch(`/orders/${order.order_id}/items/${i.item_id}/out-of-stock`, { method: 'POST' });
+      const d = await r.json();
+      btn.textContent = r.ok ? `已处理：${d.resolved_status}` : `失败：${d.error.message}`;
+      btn.disabled = true;
+      await loadDelivery(order.order_id);
+    };
+    act.appendChild(btn);
+  });
+  loadDelivery(order.order_id);
+}
+
+async function loadDelivery(orderId) {
+  const res = await fetch(`/delivery/orders/${orderId}`);
+  const d = await res.json();
+  const box = document.getElementById('deliveryView');
+  box.innerHTML = `<p class="policy-tag">配送员视图（无需电话确认）：</p>` +
+    d.items.map(i => `<p class="policy-tag">· ${i.product_name}：用户选择「${policyLabel(i.user_choice)}」
+      ${i.substitute_product_name ? `替代品 ${i.substitute_product_name}${i.price_diff_note ? `（${i.price_diff_note}）` : ''}` : ''}
+      → ${i.policy_resolved_status}</p>`).join('');
+}
+
+load();
+</script>
+</body>
+</html>
