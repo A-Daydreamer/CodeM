@@ -8,6 +8,7 @@ const { Catalog } = require('../models/catalog');
 const { OrderStore, ContactTaskStore } = require('../services/orderStore');
 const { CheckoutService, CheckoutError } = require('../services/checkout');
 const { FulfillmentService, FulfillmentError } = require('../services/fulfillment');
+const { WeatherService, WeatherError } = require('../services/weather');
 
 /**
  * API 服务：结算 / 订单查询 / 配送端查询 / 缺货履约（技术方案 3.3）。
@@ -17,10 +18,12 @@ const { FulfillmentService, FulfillmentError } = require('../services/fulfillmen
  *   GET  /delivery/orders/:id               配送端订单视图
  *   POST /orders/:id/items/:itemId/out-of-stock  拣货缺货按策略履约
  *   GET  /products                          商品目录（含替代候选）
+ *   GET  /weather                           杭州五日天气页
+ *   GET  /api/weather/hangzhou              杭州天气数据
  *   GET  /                                  结算页前端
  */
 class ApiServer {
-  constructor({ catalog, orderStore, taskStore, port } = {}) {
+  constructor({ catalog, orderStore, taskStore, weatherService, port } = {}) {
     this.catalog = catalog || new Catalog();
     this.orderStore = orderStore || new OrderStore();
     this.taskStore = taskStore || new ContactTaskStore();
@@ -33,12 +36,13 @@ class ApiServer {
       orderStore: this.orderStore,
       taskStore: this.taskStore,
     });
-    this.port = port || 3000;
+    this.weatherService = weatherService || new WeatherService();
+    this.port = port === undefined ? 3000 : port;
     this.server = http.createServer((req, res) => this._dispatch(req, res));
   }
 
   listen(port) {
-    const p = port || this.port;
+    const p = port === undefined ? this.port : port;
     return new Promise((resolve) => {
       this.server.listen(p, () => resolve(this.server.address()));
     });
@@ -61,6 +65,12 @@ class ApiServer {
     const route = `${req.method} ${url.pathname}`;
 
     if (route === 'GET /') return this._serveIndex(res);
+    if (route === 'GET /weather') return this._serveWeather(res);
+    if (route === 'GET /api/weather/hangzhou') {
+      const weather = await this.weatherService.getWeather();
+      res.setHeader('Cache-Control', 'public, max-age=900');
+      return this._sendJson(res, 200, weather);
+    }
 
     if (route === 'GET /products') {
       const products = this.catalog.list().map((p) => ({
@@ -109,10 +119,22 @@ class ApiServer {
   }
 
   _serveIndex(res) {
-    const file = path.join(__dirname, '..', 'web', 'checkout.html');
+    this._serveHtml(res, 'checkout.html');
+  }
+
+  _serveWeather(res) {
+    this._serveHtml(res, 'weather.html');
+  }
+
+  _serveHtml(res, filename) {
+    const file = path.join(__dirname, '..', 'web', filename);
     fs.readFile(file, (err, data) => {
       if (err) return this._sendError(res, err, 500);
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      });
       res.end(data);
     });
   }
@@ -145,10 +167,13 @@ class ApiServer {
     const code =
       err instanceof CheckoutError || err instanceof FulfillmentError
         ? err.code
-        : err.message === 'order not found' || err.message === `no route: ${err.message}`
-          ? 'NOT_FOUND'
-          : 'INTERNAL_ERROR';
-    res.writeHead(status || 400, { 'Content-Type': 'application/json; charset=utf-8' });
+        : err instanceof WeatherError
+          ? err.code
+          : err.message === 'order not found'
+            ? 'NOT_FOUND'
+            : 'INTERNAL_ERROR';
+    const responseStatus = status || (err instanceof WeatherError ? err.status : 400);
+    res.writeHead(responseStatus, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ ok: false, error: { code, message: err.message } }));
   }
 }

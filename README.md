@@ -19,6 +19,8 @@ npm start     # 启动服务，默认 http://localhost:3000
 
 打开 `http://localhost:3000/` 即为结算页：逐商品选择缺货策略、指定替代品（限同品类在售商品）、价差二次确认、提交订单、模拟缺货履约并查看配送员视图。
 
+杭州天气页位于 `http://localhost:3000/weather`，展示当前天气、近 5 天（含今日）与未来 5 天预报。天气数据由服务端代理 Open-Meteo 免密钥接口，缓存 15 分钟；历史日期可能包含模式分析或预报值，不替代气象预警。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -28,6 +30,8 @@ npm start     # 启动服务，默认 http://localhost:3000
 | GET | `/delivery/orders/:id` | 配送端订单视图（用户选择、替代品、价差说明） |
 | POST | `/orders/:id/items/:itemId/out-of-stock` | 拣货缺货按快照策略履约（退款/替换/回访） |
 | GET | `/products` | 商品目录与替代品候选列表 |
+| GET | `/weather` | 杭州天气响应式页面 |
+| GET | `/api/weather/hangzhou` | 当前天气及逐日天气数据（服务端缓存 15 分钟） |
 
 ## 测试
 
