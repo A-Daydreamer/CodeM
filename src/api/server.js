@@ -8,6 +8,8 @@ const { Catalog } = require('../models/catalog');
 const { OrderStore, ContactTaskStore } = require('../services/orderStore');
 const { CheckoutService, CheckoutError } = require('../services/checkout');
 const { FulfillmentService, FulfillmentError } = require('../services/fulfillment');
+const { WeatherService } = require('../services/weather');
+const { renderWeatherPage } = require('../web/weatherPage');
 const { LoanService, LoanError } = require('../services/loanService');
 const { createDemoLoanStore } = require('../services/loanDemo');
 
@@ -22,6 +24,8 @@ const { createDemoLoanStore } = require('../services/loanDemo');
  *   GET  /me/loans                          当前演示读者的未归还借阅
  *   POST /me/loans/:loanId/renew            续借并检查预约与版本
  *   GET  /loans                             借阅页
+ *   GET  /weather                           杭州近 5 天天气页
+ *   GET  /api/weather                       杭州近 5 天天气数据
  *   GET  /                                  结算页前端
  */
 class ApiServer {
@@ -36,7 +40,8 @@ class ApiServer {
     currentReaderId,
     readerId,
     renewalDays,
-    port,
+    weatherService,
+  port,
   } = {}) {
     this.catalog = catalog || new Catalog();
     this.orderStore = orderStore || new OrderStore();
@@ -60,6 +65,7 @@ class ApiServer {
       readerId,
       renewalDays,
     });
+    this.weatherService = weatherService || new WeatherService();
     this.port = port ?? 3000;
     this.server = http.createServer((req, res) => this._dispatch(req, res));
   }
@@ -89,6 +95,20 @@ class ApiServer {
 
     if (route === 'GET /') return this._serveHtml(res, 'checkout.html');
     if (route === 'GET /loans') return this._serveHtml(res, 'loans.html');
+
+      if (route === 'GET /weather') {
+        const weather = await this.weatherService.getFiveDayWeather({
+          force: url.searchParams.get('refresh') === '1',
+        });
+        return this._sendHtml(res, renderWeatherPage(weather));
+      }
+
+      if (route === 'GET /api/weather') {
+        const weather = await this.weatherService.getFiveDayWeather({
+          force: url.searchParams.get('refresh') === '1',
+        });
+        return this._sendJson(res, 200, weather);
+      }
 
     if (route === 'GET /me/loans') {
       const loans = this.loanService.listLoans();
@@ -163,6 +183,14 @@ class ApiServer {
       });
       res.end(data);
     });
+  }
+
+  _sendHtml(res, html) {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      Connection: 'close',
+    });
+    res.end(html);
   }
 
   _readBody(req) {
